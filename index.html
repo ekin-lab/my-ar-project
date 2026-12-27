@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LENTERAS Image-Tracked WebAR</title>
+    <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  </head>
+  <body style="margin: 0; overflow: hidden;">
+    <a-scene mindar-image="imageTargetSrc: ./targets.mind;"
+             color-space="sRGB"
+             renderer="colorManagement: true, physicallyCorrectLights"
+             vr-mode-ui="enabled: false"
+             device-orientation-permission-ui="enabled: false">
+      <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+      <a-entity mindar-image-target="targetIndex: 0">
+        <!-- Golden LENTERAS Medallion -->
+        <a-cylinder radius="0.52" height="0.06" rotation="90 0 0"
+                    color="#C89B47" metalness="0.7" roughness="0.25"></a-cylinder>
+
+        <!-- Signature Red Shutter Accent Ring -->
+        <a-ring radius-inner="0.22" radius-outer="0.34" position="0 0 0.05"
+                color="#DC2626" theta-length="60" theta-start="20"></a-ring>
+
+        <!-- Floating 3D Text -->
+        <a-text value="LENTERAS" align="center" position="0 -0.68 0.08"
+                color="#FFFFFF" scale="0.9 0.9 0.9"></a-text>
+        <a-text value="LENSA TERANG IAIN SAS BABEL" align="center"
+                position="0 -0.84 0.08" color="#E5C37A" scale="0.45 0.45 0.45"></a-text>
+      </a-entity>
+    </a-scene>
+  </body>
+</html>
