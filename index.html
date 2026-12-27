@@ -1,737 +1,610 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>LENTERAS AR — Voice Q&A Assistant</title>
-  <meta name="description" content="WebAR Image Tracking & Voice-to-Text Q&A Assistant for LENTERAS — Lensa Terang IAIN SAS Babel" />
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>LENTERAS Image-Tracked WebAR</title>
+    <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+    <script>
+      AFRAME.registerComponent("touch-3d", {
+        init: function () {
+          var self = this;
+          var THREE = AFRAME.THREE;
+          this.found = false;
+          this.pointers = new Map();
+          this.raycaster = new THREE.Raycaster();
+          this.rotX = 0;
+          this.rotY = 0;
+          this.velX = 0;
+          this.velY = 0;
+          this.userScale = 1;
+          this.pinchStart = null;
+          this.press = 0;
+          this.pressVel = 0;
+          this.pressTarget = 0;
+          this.tiltX = 0;
+          this.tiltY = 0;
+          this.spin = 0;
+          this.spinVel = 0;
+          this.idleSince = 0;
+          this.gesture = null;
 
-  <!-- MindAR.js & A-Frame for optional real image tracking -->
-  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+          var target = this.el.parentEl;
+          var hint = document.getElementById("touch-hint");
+          target.addEventListener("targetFound", function () {
+            self.found = true;
+            if (hint && !self.hintDismissed) hint.style.opacity = "1";
+          });
+          target.addEventListener("targetLost", function () {
+            self.found = false;
+            self.release();
+            if (hint) hint.style.opacity = "0";
+          });
 
-  <style>
-    :root {
-      --gold: #d4af37;
-      --gold-light: #f3e5ab;
-      --gold-dark: #997a15;
-      --bg-glass: rgba(12, 12, 16, 0.78);
-      --border-glass: rgba(212, 175, 55, 0.35);
-      --accent-red: #e63946;
-      --text-main: #f8f9fa;
-      --text-muted: #adb5bd;
-    }
+          var scene = this.el.sceneEl;
+          scene.addEventListener("pointerdown", function (e) { self.onDown(e); });
+          scene.addEventListener("pointermove", function (e) { self.onMove(e); });
+          scene.addEventListener("pointerup", function (e) { self.onUp(e); });
+          scene.addEventListener("pointercancel", function (e) { self.onUp(e); });
+        },
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      -webkit-tap-highlight-color: transparent;
-    }
+        hitLocalPoint: function (e) {
+          var scene = this.el.sceneEl;
+          var camera = scene.camera;
+          var rect = scene.canvas.getBoundingClientRect();
+          var THREE = AFRAME.THREE;
+          var ndc = new THREE.Vector2(
+            ((e.clientX - rect.left) / rect.width) * 2 - 1,
+            -((e.clientY - rect.top) / rect.height) * 2 + 1
+          );
+          camera.updateMatrixWorld(true);
+          camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+          this.raycaster.setFromCamera(ndc, camera);
+          var hits = this.raycaster.intersectObject(this.el.object3D, true);
+          if (!hits.length) return null;
+          return this.el.object3D.worldToLocal(hits[0].point.clone());
+        },
 
-    body {
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      background: #09090d;
-      color: var(--text-main);
-      overflow: hidden;
-      width: 100vw;
-      height: 100vh;
-    }
+        onDown: function (e) {
+          if (!this.found) return;
+          this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          this.velX = 0;
+          this.velY = 0;
+          this.idleSince = 0;
 
-    /* Fallback Live Camera Feed */
-    #camera-feed {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      z-index: 0;
-      display: none;
-    }
+          if (this.pointers.size === 1) {
+            var local = this.hitLocalPoint(e);
+            this.gesture = {
+              startX: e.clientX,
+              startY: e.clientY,
+              startTime: performance.now(),
+              moved: false,
+              onModel: !!local
+            };
+            if (local) {
+              this.pressTarget = 1;
+              this.tiltY = THREE_clamp(local.x * 1.1, -0.6, 0.6);
+              this.tiltX = THREE_clamp(-local.y * 1.1, -0.6, 0.6);
+              if (navigator.vibrate) navigator.vibrate(8);
+            }
+          } else if (this.pointers.size === 2) {
+            this.pressTarget = 0;
+            this.gesture && (this.gesture.moved = true);
+            this.pinchStart = { dist: this.pinchDistance(), scale: this.userScale };
+          }
+          this.dismissHint();
+        },
 
-    /* Animated AR Background when camera isn't active */
-    #fallback-bg {
-      position: fixed;
-      inset: 0;
-      background: radial-gradient(circle at 50% 45%, #2a2210 0%, #09090d 70%);
-      z-index: 0;
-    }
+        onMove: function (e) {
+          var p = this.pointers.get(e.pointerId);
+          if (!p) return;
+          var dx = e.clientX - p.x;
+          var dy = e.clientY - p.y;
+          p.x = e.clientX;
+          p.y = e.clientY;
 
-    /* Scanning Reticle Overlay */
-    .reticle-container {
-      position: fixed;
-      top: 42%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      width: min(72vw, 290px);
-      height: min(72vw, 290px);
-      pointer-events: none;
-      z-index: 5;
-      transition: opacity 0.4s ease, transform 0.4s ease;
-    }
+          if (this.pointers.size === 2 && this.pinchStart) {
+            var ratio = this.pinchDistance() / this.pinchStart.dist;
+            this.userScale = THREE_clamp(this.pinchStart.scale * ratio, 0.5, 2.5);
+            return;
+          }
 
-    .reticle-corner {
-      position: absolute;
-      width: 28px;
-      height: 28px;
-      border-color: var(--gold);
-      border-style: solid;
-      border-width: 0;
-      filter: drop-shadow(0 0 8px rgba(212, 175, 55, 0.7));
-    }
-    .tl { top: 0; left: 0; border-top-width: 4px; border-left-width: 4px; border-top-left-radius: 10px; }
-    .tr { top: 0; right: 0; border-top-width: 4px; border-right-width: 4px; border-top-right-radius: 10px; }
-    .bl { bottom: 0; left: 0; border-bottom-width: 4px; border-left-width: 4px; border-bottom-left-radius: 10px; }
-    .br { bottom: 0; right: 0; border-bottom-width: 4px; border-right-width: 4px; border-bottom-right-radius: 10px; }
+          var g = this.gesture;
+          if (!g) return;
+          if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 8) {
+            g.moved = true;
+            this.pressTarget = 0;
+          }
+          if (g.moved) {
+            this.rotY += dx * 0.012;
+            this.rotX += dy * 0.012;
+            this.velY = dx * 0.012;
+            this.velX = dy * 0.012;
+          }
+        },
 
-    .scan-line {
-      position: absolute;
-      left: 6%;
-      right: 6%;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--gold), #fff, var(--gold), transparent);
-      box-shadow: 0 0 12px var(--gold);
-      animation: scanMove 2.6s ease-in-out infinite;
-    }
+        onUp: function (e) {
+          if (!this.pointers.has(e.pointerId)) return;
+          var g = this.gesture;
+          this.pointers.delete(e.pointerId);
+          this.pressTarget = 0;
+          if (this.pointers.size < 2) this.pinchStart = null;
+          if (this.pointers.size === 0) {
+            if (g && g.onModel && !g.moved && performance.now() - g.startTime < 400) {
+              this.spinVel = 2 * Math.PI * 3;
+            }
+            this.gesture = null;
+            this.idleSince = performance.now();
+          }
+        },
 
-    @keyframes scanMove {
-      0%, 100% { top: 8%; opacity: 0.3; }
-      50% { top: 90%; opacity: 1; }
-    }
+        release: function () {
+          this.pointers.clear();
+          this.pinchStart = null;
+          this.gesture = null;
+          this.pressTarget = 0;
+        },
 
-    .reticle-container.detected .reticle-corner {
-      border-color: #2ecc71;
-      filter: drop-shadow(0 0 10px rgba(46, 204, 113, 0.8));
-    }
-    .reticle-container.detected .scan-line {
-      display: none;
-    }
+        pinchDistance: function () {
+          var pts = Array.from(this.pointers.values());
+          return Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+        },
 
-    /* Top Header HUD */
-    .hud-top {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      padding: 14px 16px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      z-index: 20;
-      background: linear-gradient(180deg, rgba(0,0,0,0.75) 0%, transparent 100%);
-    }
+        dismissHint: function () {
+          var hint = document.getElementById("touch-hint");
+          this.hintDismissed = true;
+          if (hint) hint.style.opacity = "0";
+        },
 
-    .brand-badge {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      background: var(--bg-glass);
-      border: 1px solid var(--border-glass);
-      padding: 8px 14px;
-      border-radius: 999px;
-      backdrop-filter: blur(12px);
-    }
+        tick: function (time, delta) {
+          var dt = Math.min(delta / 1000, 0.05);
+          if (!dt) return;
+          var dragging = this.pointers.size > 0;
 
-    .status-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--gold);
-      box-shadow: 0 0 8px var(--gold);
-      animation: pulse 1.8s infinite;
-    }
-    .status-dot.locked {
-      background: #2ecc71;
-      box-shadow: 0 0 10px #2ecc71;
-      animation: none;
-    }
+          if (!dragging) {
+            var decay = Math.exp(-4 * dt);
+            this.rotY += this.velY;
+            this.rotX += this.velX;
+            this.velY *= decay;
+            this.velX *= decay;
 
-    @keyframes pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.85); }
-    }
+            if (this.idleSince && time - this.idleSince > 1500) {
+              var ease = 1 - Math.exp(-3 * dt);
+              var TAU = Math.PI * 2;
+              this.rotY += (Math.round(this.rotY / TAU) * TAU - this.rotY) * ease;
+              this.rotX += (Math.round(this.rotX / TAU) * TAU - this.rotX) * ease;
+            }
+          }
 
-    .brand-title {
-      font-size: 0.85rem;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      color: var(--gold-light);
-    }
-    .brand-sub {
-      font-size: 0.68rem;
-      color: var(--text-muted);
-    }
+          this.spin += this.spinVel * dt;
+          this.spinVel *= Math.exp(-3 * dt);
+          if (Math.abs(this.spinVel) < 0.01) {
+            this.spinVel = 0;
+            this.spin = 0;
+          }
 
-    .top-actions {
-      display: flex;
-      gap: 8px;
-    }
+          var accel = (this.pressTarget - this.press) * 220 - this.pressVel * 14;
+          this.pressVel += accel * dt;
+          this.press += this.pressVel * dt;
 
-    .icon-btn {
-      background: var(--bg-glass);
-      border: 1px solid var(--border-glass);
-      color: var(--text-main);
-      padding: 8px 12px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      cursor: pointer;
-      backdrop-filter: blur(12px);
-      transition: all 0.2s;
-    }
-    .icon-btn:hover, .icon-btn:active {
-      border-color: var(--gold);
-      background: rgba(212, 175, 55, 0.2);
-    }
-
-    /* Floating AR Answer Panel (Appears on Scan or Manual Trigger) */
-    .qa-panel {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      max-height: 54vh;
-      display: flex;
-      flex-direction: column;
-      background: rgba(11, 12, 16, 0.88);
-      border-top: 1px solid var(--border-glass);
-      border-top-left-radius: 22px;
-      border-top-right-radius: 22px;
-      backdrop-filter: blur(16px);
-      z-index: 30;
-      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
-      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .panel-header {
-      padding: 12px 18px 8px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid rgba(255,255,255,0.08);
-    }
-
-    .scan-status-text {
-      font-size: 0.78rem;
-      color: var(--gold-light);
-      font-weight: 600;
-    }
-
-    .lang-toggle {
-      display: flex;
-      gap: 4px;
-      background: rgba(255,255,255,0.08);
-      padding: 3px;
-      border-radius: 999px;
-    }
-    .lang-btn {
-      border: none;
-      background: transparent;
-      color: var(--text-muted);
-      font-size: 0.7rem;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: 999px;
-      cursor: pointer;
-    }
-    .lang-btn.active {
-      background: var(--gold);
-      color: #0b0c10;
-    }
-
-    /* Chat / Answer Feed */
-    .chat-feed {
-      flex: 1;
-      overflow-y: auto;
-      padding: 12px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      min-height: 110px;
-      max-height: 28vh;
-    }
-
-    .msg {
-      max-width: 88%;
-      padding: 10px 14px;
-      border-radius: 14px;
-      font-size: 0.88rem;
-      line-height: 1.45;
-      animation: fadeUp 0.25s ease;
-    }
-
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .msg.user {
-      align-self: flex-end;
-      background: linear-gradient(135deg, var(--gold-dark), #7a600e);
-      color: #fff;
-      border-bottom-right-radius: 4px;
-    }
-
-    .msg.bot {
-      align-self: flex-start;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(212, 175, 55, 0.25);
-      color: var(--text-main);
-      border-bottom-left-radius: 4px;
-    }
-
-    .msg-label {
-      font-size: 0.65rem;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: var(--gold-light);
-      margin-bottom: 3px;
-      opacity: 0.85;
-    }
-
-    /* Quick Prompt Chips */
-    .chips {
-      display: flex;
-      gap: 6px;
-      overflow-x: auto;
-      padding: 0 16px 8px;
-      scrollbar-width: none;
-    }
-    .chips::-webkit-scrollbar { display: none; }
-
-    .chip {
-      white-space: nowrap;
-      font-size: 0.74rem;
-      padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(212, 175, 55, 0.35);
-      background: rgba(212, 175, 55, 0.1);
-      color: var(--gold-light);
-      cursor: pointer;
-    }
-
-    /* Bottom Controls: Voice Button + Text Input */
-    .controls-bar {
-      padding: 10px 16px 18px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      border-top: 1px solid rgba(255,255,255,0.06);
-    }
-
-    .mic-btn {
-      width: 52px;
-      height: 52px;
-      flex-shrink: 0;
-      border-radius: 50%;
-      border: 2px solid var(--gold);
-      background: linear-gradient(135deg, #2b2412, #151209);
-      color: var(--gold-light);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      box-shadow: 0 0 16px rgba(212, 175, 55, 0.3);
-      transition: all 0.2s;
-    }
-
-    .mic-btn.listening {
-      background: var(--accent-red);
-      border-color: #ff8a93;
-      color: #fff;
-      box-shadow: 0 0 24px rgba(230, 57, 70, 0.8);
-      animation: micPulse 1.1s infinite;
-    }
-
-    @keyframes micPulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.09); }
-    }
-
-    .text-input-wrap {
-      flex: 1;
-      display: flex;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 999px;
-      padding: 4px 6px 4px 14px;
-      align-items: center;
-    }
-
-    .text-input-wrap input {
-      flex: 1;
-      background: transparent;
-      border: none;
-      outline: none;
-      color: var(--text-main);
-      font-size: 0.86rem;
-    }
-    .text-input-wrap input::placeholder {
-      color: rgba(255,255,255,0.45);
-    }
-
-    .send-btn {
-      background: var(--gold);
-      color: #0b0c10;
-      border: none;
-      border-radius: 999px;
-      padding: 8px 14px;
-      font-size: 0.8rem;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    /* Toast Notification */
-    .toast {
-      position: fixed;
-      top: 72px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: rgba(20, 20, 26, 0.92);
-      border: 1px solid var(--gold);
-      color: var(--gold-light);
-      padding: 8px 16px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      z-index: 50;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.3s ease;
-      text-align: center;
-      max-width: 90vw;
-    }
-    .toast.show { opacity: 1; }
-  </style>
-</head>
-<body>
-
-  <!-- Background / Live Camera -->
-  <div id="fallback-bg"></div>
-  <video id="camera-feed" autoplay playsinline muted></video>
-
-  <!-- Scanning Reticle -->
-  <div class="reticle-container" id="reticle">
-    <div class="reticle-corner tl"></div>
-    <div class="reticle-corner tr"></div>
-    <div class="reticle-corner bl"></div>
-    <div class="reticle-corner br"></div>
-    <div class="scan-line"></div>
-  </div>
-
-  <!-- Top HUD -->
-  <header class="hud-top">
-    <div class="brand-badge">
-      <div class="status-dot" id="status-dot"></div>
-      <div>
-        <div class="brand-title">LENTERAS AR</div>
-        <div class="brand-sub" id="status-text">Point at logo or tap Simulate Scan</div>
-      </div>
-    </div>
-    <div class="top-actions">
-      <button class="icon-btn" id="btn-camera" title="Toggle Camera">📷 Cam</button>
-      <button class="icon-btn" id="btn-simulate" title="Simulate Image Lock">🎯 Scan Lock</button>
-    </div>
-  </header>
-
-  <div class="toast" id="toast"></div>
-
-  <!-- Bottom Glassmorphism Voice Q&A Panel -->
-  <section class="qa-panel">
-    <div class="panel-header">
-      <div class="scan-status-text" id="panel-status">● Ready — Ask by Voice or Text</div>
-      <div class="lang-toggle" aria-label="Voice Language">
-        <button class="lang-btn active" data-lang="id-ID" id="lang-id">ID</button>
-        <button class="lang-btn" data-lang="en-US" id="lang-en">EN</button>
-      </div>
-    </div>
-
-    <div class="chat-feed" id="chat-feed">
-      <div class="msg bot">
-        <div class="msg-label">LENTERAS AR Assistant</div>
-        Hello! Point your camera at the <strong>LENTERAS</strong> logo (or tap <em>Scan Lock</em>), then tap the <strong>Microphone</strong> button to ask a question by voice. I will answer you right here in text!
-      </div>
-    </div>
-
-    <div class="chips">
-      <button class="chip" data-q="What is LENTERAS?">What is LENTERAS?</button>
-      <button class="chip" data-q="Apa arti logo LENTERAS?">Arti logo</button>
-      <button class="chip" data-q="Where is IAIN SAS Babel?">IAIN SAS Babel</button>
-      <button class="chip" data-q="How to use this AR app?">How to use</button>
-    </div>
-
-    <div class="controls-bar">
-      <button class="mic-btn" id="btn-mic" aria-label="Ask by Voice" title="Tap to speak">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-          <line x1="12" y1="19" x2="12" y2="23"></line>
-          <line x1="8" y1="23" x2="16" y2="23"></line>
-        </svg>
-      </button>
-
-      <div class="text-input-wrap">
-        <input type="text" id="text-input" placeholder="Or type your question here..." />
-        <button class="send-btn" id="btn-send">Ask</button>
-      </div>
-    </div>
-  </section>
-
-  <!--
-    OPTIONAL: MindAR Image Tracking Scene
-    To enable automatic image tracking of your printed logo on Vercel:
-    1. Compile `Logo LENTERAS FIX.jpg` at https://hiukim.github.io/mind-ar-js-doc/tools/compile
-    2. Download `targets.mind` and place it in the same folder as this `index.html`.
-    3. Uncomment the `<a-scene>` block below.
-  -->
-  <!--
-  <a-scene
-    id="mindar-scene"
-    mindar-image="imageTargetSrc: ./targets.mind; autoStart: true;"
-    color-space="sRGB"
-    renderer="colorManagement: true, physicallyCorrectLights"
-    vr-mode-ui="enabled: false"
-    device-orientation-permission-ui="enabled: false"
-    style="position: fixed; inset: 0; z-index: 1;"
-  >
-    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
-    <a-entity id="lenteras-target" mindar-image-target="targetIndex: 0">
-      <a-ring color="#d4af37" radius-inner="0.45" radius-outer="0.52" position="0 0 0.02"></a-ring>
-      <a-text value="LENTERAS AR LOCKED" align="center" color="#f3e5ab" position="0 0.65 0.05" scale="0.45 0.45 0.45"></a-text>
-    </a-entity>
-  </a-scene>
-  -->
-
-  <script>
-    // =========================================================================
-    // 1. STATE & ELEMENTS
-    // =========================================================================
-    const chatFeed = document.getElementById('chat-feed');
-    const textInput = document.getElementById('text-input');
-    const btnSend = document.getElementById('btn-send');
-    const btnMic = document.getElementById('btn-mic');
-    const btnCamera = document.getElementById('btn-camera');
-    const btnSimulate = document.getElementById('btn-simulate');
-    const cameraFeed = document.getElementById('camera-feed');
-    const reticle = document.getElementById('reticle');
-    const statusDot = document.getElementById('status-dot');
-    const statusText = document.getElementById('status-text');
-    const panelStatus = document.getElementById('panel-status');
-    const toastEl = document.getElementById('toast');
-
-    let isListening = false;
-    let isImageLocked = false;
-    let activeStream = null;
-    let currentLang = 'id-ID'; // Default: Indonesian (can toggle to English)
-
-    // =========================================================================
-    // 2. HELPER UI FUNCTIONS
-    // =========================================================================
-    function showToast(msg) {
-      toastEl.textContent = msg;
-      toastEl.classList.add('show');
-      setTimeout(() => toastEl.classList.remove('show'), 3200);
-    }
-
-    function addMessage(text, sender = 'bot') {
-      const div = document.createElement('div');
-      div.className = `msg ${sender}`;
-      const label = document.createElement('div');
-      label.className = 'msg-label';
-      label.textContent = sender === 'user' ? 'You (Voice / Text)' : 'LENTERAS AR Answer';
-      const body = document.createElement('div');
-      body.textContent = text;
-      div.appendChild(label);
-      div.appendChild(body);
-      chatFeed.appendChild(div);
-      chatFeed.scrollTop = chatFeed.scrollHeight;
-    }
-
-    function setTargetLocked(locked) {
-      isImageLocked = locked;
-      if (locked) {
-        reticle.classList.add('detected');
-        statusDot.classList.add('locked');
-        statusText.textContent = 'Target Locked: LENTERAS Logo';
-        panelStatus.textContent = '✓ Image Detected — Voice Q&A Active';
-        showToast('LENTERAS Logo detected! Tap the mic to ask a question.');
-      } else {
-        reticle.classList.remove('detected');
-        statusDot.classList.remove('locked');
-        statusText.textContent = 'Point at logo or tap Scan Lock';
-        panelStatus.textContent = '● Ready — Ask by Voice or Text';
-      }
-    }
-
-    // Hook into MindAR targetFound / targetLost if <a-scene> is enabled
-    const targetEntity = document.getElementById('lenteras-target');
-    if (targetEntity) {
-      targetEntity.addEventListener('targetFound', () => setTargetLocked(true));
-      targetEntity.addEventListener('targetLost', () => setTargetLocked(false));
-    }
-
-    // =========================================================================
-    // 3. CAMERA STREAM (With Safe HTTPS/Permission Fallback)
-    // =========================================================================
-    async function toggleCamera() {
-      if (activeStream) {
-        activeStream.getTracks().forEach(t => t.stop());
-        activeStream = null;
-        cameraFeed.style.display = 'none';
-        btnCamera.textContent = '📷 Cam';
-        showToast('Camera turned off.');
-        return;
-      }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showToast('Camera API not supported on this browser.');
-        return;
-      }
-      try {
-        activeStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-          audio: false
-        });
-        cameraFeed.srcObject = activeStream;
-        cameraFeed.style.display = 'block';
-        btnCamera.textContent = '⏹ Stop';
-        showToast('Live AR camera enabled.');
-      } catch (err) {
-        showToast('Camera permission denied or unavailable. Demo mode active.');
-      }
-    }
-
-    btnCamera.addEventListener('click', toggleCamera);
-    btnSimulate.addEventListener('click', () => setTargetLocked(!isImageLocked));
-
-    // =========================================================================
-    // 4. KNOWLEDGE BASE & TEXT ANSWER ENGINE
-    //    Customize these Q&A rules with your own project details!
-    // =========================================================================
-    const knowledgeBase = [
-      {
-        keys: ['apa itu lenteras', 'what is lenteras', 'tentang lenteras', 'about lenteras', 'lenteras'],
-        answer_id: 'LENTERAS (Lensa Terang IAIN SAS Babel) adalah komunitas/unit kreatif fotografi, sinematografi, dan media visual di IAIN Syaikh Abdurrahman Siddik Bangka Belitung.',
-        answer_en: 'LENTERAS (Lensa Terang IAIN SAS Babel) is a creative visual media, photography, and cinematography community at IAIN Syaikh Abdurrahman Siddik Bangka Belitung.'
-      },
-      {
-        keys: ['arti logo', 'makna logo', 'logo meaning', 'film', 'kamera', 'camera', 'shutter', 'merah', 'red'],
-        answer_id: 'Logo LENTERAS menampilkan gulungan pita film berbentuk huruf L (Lenteras), bukaan lensa kamera (shutter) dengan satu bilah merah sebagai simbol semangat dan fokus, serta lingkaran emas yang melambangkan pencerahan dan karya yang bersinar.',
-        answer_en: 'The LENTERAS logo features an L-shaped film strip ribbon, a camera aperture shutter with a signature red blade representing passion and focus, and a gold medallion symbolizing illumination and bright creative works.'
-      },
-      {
-        keys: ['iain', 'sas babel', 'bangka', 'belitung', 'lokasi', 'where', 'dimana', 'alamat'],
-        answer_id: 'IAIN Syaikh Abdurrahman Siddik Bangka Belitung (IAIN SAS Babel) berlokasi di Kabupaten Bangka, Provinsi Kepulauan Bangka Belitung, Indonesia.',
-        answer_en: 'IAIN Syaikh Abdurrahman Siddik Bangka Belitung (IAIN SAS Babel) is located in Bangka Regency, Bangka Belitung Islands Province, Indonesia.'
-      },
-      {
-        keys: ['cara pakai', 'how to use', 'bantuan', 'help', 'scan', 'ar'],
-        answer_id: 'Arahkan kamera ke logo LENTERAS (atau tekan tombol Scan Lock), lalu tekan tombol Mikrofon dan ucapkan pertanyaan Anda. Jawaban akan langsung muncul dalam bentuk teks di layar ini.',
-        answer_en: 'Point your camera at the LENTERAS logo (or tap Scan Lock), then tap the Microphone button and speak your question. The answer will appear right here as text.'
-      }
-    ];
-
-    function getAnswer(question) {
-      const q = question.toLowerCase().trim();
-      for (const item of knowledgeBase) {
-        if (item.keys.some(k => q.includes(k))) {
-          return currentLang === 'id-ID' ? item.answer_id : item.answer_en;
+          var obj = this.el.object3D;
+          obj.rotation.set(this.rotX + this.tiltX * this.press, this.rotY + this.spin + this.tiltY * this.press, 0);
+          var s = this.userScale * (1 - 0.14 * this.press);
+          obj.scale.set(s, s, s);
+          obj.position.z = -0.1 * this.press;
         }
-      }
-      if (currentLang === 'id-ID') {
-        return `Saya mendengar pertanyaan Anda: "${question}". Anda bisa menanyakan tentang LENTERAS, arti logo, IAIN SAS Babel, atau cara menggunakan aplikasi AR ini.`;
-      }
-      return `I heard your question: "${question}". You can ask me about LENTERAS, the logo meaning, IAIN SAS Babel, or how to use this AR app.`;
-    }
-
-    function handleQuestion(rawText) {
-      const q = rawText.trim();
-      if (!q) return;
-      addMessage(q, 'user');
-      textInput.value = '';
-      setTimeout(() => {
-        const reply = getAnswer(q);
-        addMessage(reply, 'bot');
-      }, 280);
-    }
-
-    // Text input handlers
-    btnSend.addEventListener('click', () => handleQuestion(textInput.value));
-    textInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') handleQuestion(textInput.value);
-    });
-
-    // Quick chips
-    document.querySelectorAll('.chip').forEach(chip => {
-      chip.addEventListener('click', () => handleQuestion(chip.dataset.q));
-    });
-
-    // Language toggle
-    document.querySelectorAll('.lang-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.lang-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentLang = btn.dataset.lang;
-        if (recognition) recognition.lang = currentLang;
-        showToast(currentLang === 'id-ID' ? 'Bahasa Suara: Indonesia' : 'Voice Language: English');
       });
-    });
 
-    // =========================================================================
-    // 5. VOICE-TO-TEXT (Web Speech API)
-    // =========================================================================
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
+      AFRAME.registerComponent("robot-life", {
+        init: function () {
+          var self = this;
+          this.mode = "idle";
+          this.baseY = null;
+          this.nextBlink = 2200;
+          this.blinkUntil = 0;
+          this.parts = null;
+          window.addEventListener("assistant-state", function (e) { self.mode = e.detail; });
+        },
 
-    if (SpeechRecognition) {
-      recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.lang = currentLang;
+        findParts: function () {
+          var el = this.el;
+          var head = el.querySelector(".head");
+          var arm = el.querySelector(".mic-arm");
+          var mouth = el.querySelector(".mouth");
+          var eyes = el.querySelectorAll(".eye");
+          var beacon = el.querySelector(".beacon");
+          var thruster = el.querySelector(".thruster");
+          if (!head || !arm || !mouth || !beacon || !thruster || eyes.length < 2) return null;
+          if (!head.object3D || !arm.object3D || !mouth.object3D) return null;
+          return { head: head, arm: arm, mouth: mouth, eyes: eyes, beacon: beacon, thruster: thruster };
+        },
 
-      recognition.onstart = () => {
-        isListening = true;
-        btnMic.classList.add('listening');
-        panelStatus.textContent = currentLang === 'id-ID'
-          ? '🎙 Mendengarkan... silakan bicara'
-          : '🎙 Listening... please speak';
-      };
+        tick: function (time) {
+          if (!this.parts) {
+            this.parts = this.findParts();
+            if (!this.parts) return;
+          }
+          var p = this.parts;
+          var obj = this.el.object3D;
+          if (this.baseY === null) this.baseY = obj.position.y;
+          var s = time / 1000;
+          var mode = this.mode;
 
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        handleQuestion(transcript);
-      };
+          obj.position.y = this.baseY + Math.sin(s * 1.8) * 0.025;
+          p.thruster.object3D.scale.setScalar(1 + Math.sin(s * 6) * 0.12);
 
-      recognition.onerror = (event) => {
-        let msg = 'Voice error. Please try again or type your question.';
-        if (event.error === 'not-allowed') msg = 'Microphone permission denied. Allow mic access in browser settings.';
-        if (event.error === 'no-speech') msg = 'No speech detected. Tap the mic and try speaking closer.';
-        showToast(msg);
-      };
+          var headYaw = Math.sin(s * 0.9) * 0.18;
+          var headPitch = Math.sin(s * 1.3) * 0.03;
+          if (mode === "listening") { headYaw *= 0.25; headPitch = -0.12; }
+          if (mode === "thinking") { headYaw = Math.sin(s * 2.2) * 0.3; headPitch = 0.1; }
+          p.head.object3D.rotation.set(headPitch, headYaw, 0);
 
-      recognition.onend = () => {
-        isListening = false;
-        btnMic.classList.remove('listening');
-        panelStatus.textContent = isImageLocked
-          ? '✓ Image Detected — Voice Q&A Active'
-          : '● Ready — Ask by Voice or Text';
-      };
-    }
+          if (time > this.nextBlink) {
+            this.blinkUntil = time + 130;
+            this.nextBlink = time + 2200 + Math.random() * 2500;
+          }
+          var eyeY = time < this.blinkUntil ? 0.1 : 1;
+          var eyeScale = mode === "listening" ? 1.25 : 1;
+          var lookX = mode === "thinking" ? Math.sin(s * 3) * 0.03 : 0;
+          for (var i = 0; i < p.eyes.length; i++) {
+            var eye = p.eyes[i].object3D;
+            eye.scale.set(eyeScale, eyeY * eyeScale, 1);
+            eye.position.x = (i === 0 ? -0.09 : 0.09) + lookX;
+          }
 
-    btnMic.addEventListener('click', () => {
-      if (!recognition) {
-        showToast('Speech Recognition is not supported in this browser. Try Chrome or Edge.');
-        return;
-      }
-      if (isListening) {
-        recognition.stop();
-      } else {
-        try {
-          recognition.lang = currentLang;
-          recognition.start();
-        } catch (err) {
-          showToast('Could not start microphone. Please try again.');
+          var mouthH = 1;
+          var mouthW = 1;
+          if (mode === "speaking") {
+            mouthH = 1.5 + Math.abs(Math.sin(s * 13)) * 5 + Math.abs(Math.sin(s * 7.3)) * 2;
+            mouthW = 1.1;
+          } else if (mode === "listening") {
+            mouthH = 3;
+            mouthW = 0.45;
+          } else if (mode === "thinking") {
+            mouthW = 0.6;
+          }
+          p.mouth.object3D.scale.set(mouthW, mouthH, 1);
+
+          var micLift = mode === "listening" ? -112 : -100;
+          p.arm.object3D.rotation.x = (micLift + Math.sin(s * 1.6) * 3) * Math.PI / 180;
+
+          var beaconRate = mode === "idle" ? 3 : 9;
+          p.beacon.object3D.scale.setScalar(0.8 + (Math.sin(s * beaconRate) + 1) * 0.25);
         }
+      });
+
+      function THREE_clamp(v, min, max) {
+        return Math.min(max, Math.max(min, v));
       }
-    });
-  </script>
-</body>
+    </script>
+  </head>
+  <body style="margin: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none;">
+    <div style="position: fixed; inset: 0; overflow: hidden; touch-action: none;">
+    <a-scene mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; filterMinCF: 0.0005; filterBeta: 20; warmupTolerance: 8; missTolerance: 20; uiLoading: yes; uiScanning: yes; uiError: yes;"
+             color-space="sRGB"
+             renderer="colorManagement: true; physicallyCorrectLights: true; alpha: true"
+             embedded
+             vr-mode-ui="enabled: false"
+             device-orientation-permission-ui="enabled: false">
+      <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+      <a-entity mindar-image-target="targetIndex: 0">
+        <a-entity touch-3d>
+          <!-- Invisible, generous touch area around the robot -->
+          <a-circle radius="0.8" position="0 -0.05 -0.1"
+                    material="transparent: true; opacity: 0; side: double"></a-circle>
+
+          <!-- Robot journalist -->
+          <a-entity robot-life position="0 0.22 0" scale="0.85 0.85 0.85">
+            <!-- Hover base -->
+            <a-cone radius-bottom="0.05" radius-top="0.15" height="0.2" position="0 -0.5 0"
+                    color="#1B2433" metalness="0.3" roughness="0.5"></a-cone>
+            <a-ring class="thruster" radius-inner="0.09" radius-outer="0.15" rotation="-90 0 0"
+                    position="0 -0.62 0" material="shader: flat; color: #5EEAD4; opacity: 0.75; transparent: true; side: double"></a-ring>
+
+            <!-- Torso -->
+            <a-box width="0.5" height="0.46" depth="0.3" position="0 -0.2 0"
+                   color="#EEF1F5" metalness="0.05" roughness="0.55"></a-box>
+            <a-box width="0.3" height="0.14" depth="0.02" position="0 -0.1 0.16" color="#0B1220"></a-box>
+            <a-text value="LENTERAS" align="center" width="0.42" position="0 -0.1 0.175" color="#E5C37A"></a-text>
+            <a-box width="0.15" height="0.1" depth="0.015" position="-0.13 -0.3 0.158" color="#C89B47"></a-box>
+            <a-text value="PRESS" align="center" width="0.2" position="-0.13 -0.3 0.168" color="#0B1220"></a-text>
+            <a-box width="0.04" height="0.14" depth="0.02" position="0.12 -0.28 0.158" color="#DC2626"></a-box>
+
+            <!-- Neck -->
+            <a-cylinder radius="0.06" height="0.08" position="0 0.07 0" color="#1B2433"></a-cylinder>
+
+            <!-- Head with fedora -->
+            <a-entity class="head" position="0 0.3 0">
+              <a-box width="0.46" height="0.34" depth="0.34" color="#EEF1F5" metalness="0.05" roughness="0.55"></a-box>
+              <a-box width="0.38" height="0.22" depth="0.02" position="0 -0.01 0.175" color="#0B1220"></a-box>
+              <a-box class="eye" width="0.07" height="0.07" depth="0.02" position="-0.09 0.03 0.19"
+                     material="shader: flat; color: #5EEAD4"></a-box>
+              <a-box class="eye" width="0.07" height="0.07" depth="0.02" position="0.09 0.03 0.19"
+                     material="shader: flat; color: #5EEAD4"></a-box>
+              <a-box class="mouth" width="0.1" height="0.012" depth="0.02" position="0 -0.065 0.19"
+                     material="shader: flat; color: #5EEAD4"></a-box>
+              <a-cylinder radius="0.06" height="0.06" rotation="0 0 90" position="-0.26 0 0" color="#C89B47" metalness="0.5" roughness="0.4"></a-cylinder>
+              <a-cylinder radius="0.06" height="0.06" rotation="0 0 90" position="0.26 0 0" color="#C89B47" metalness="0.5" roughness="0.4"></a-cylinder>
+              <a-cylinder radius="0.01" height="0.14" position="0.26 0.1 0" color="#1B2433"></a-cylinder>
+              <a-sphere class="beacon" radius="0.03" position="0.26 0.19 0"
+                        material="shader: flat; color: #DC2626"></a-sphere>
+
+              <a-cylinder radius="0.32" height="0.02" position="0 0.2 0" rotation="-6 0 0" color="#2A2F3A" roughness="0.8"></a-cylinder>
+              <a-cylinder radius="0.18" height="0.1" position="0 0.26 0" color="#2A2F3A" roughness="0.8"></a-cylinder>
+              <a-cylinder radius="0.185" height="0.035" position="0 0.235 0" color="#DC2626"></a-cylinder>
+              <a-box width="0.13" height="0.07" depth="0.01" position="0.06 0.235 0.19" color="#F8FAFC"></a-box>
+              <a-text value="PRESS" align="center" width="0.2" position="0.06 0.235 0.197" color="#DC2626"></a-text>
+            </a-entity>
+
+            <!-- Left arm holding a notepad -->
+            <a-cylinder radius="0.045" height="0.3" position="-0.33 -0.2 0.02" rotation="0 0 12" color="#1B2433"></a-cylinder>
+            <a-sphere radius="0.06" position="-0.29 -0.36 0.06" color="#C89B47" metalness="0.5" roughness="0.4"></a-sphere>
+            <a-entity position="-0.2 -0.34 0.14" rotation="-15 15 6">
+              <a-box width="0.18" height="0.23" depth="0.02" color="#F8FAFC"></a-box>
+              <a-box width="0.18" height="0.04" depth="0.025" position="0 0.095 0" color="#DC2626"></a-box>
+              <a-text value="NEWS" align="center" width="0.16" position="0 0.01 0.014" color="#0B1220"></a-text>
+            </a-entity>
+
+            <!-- Right arm holding a microphone toward the viewer -->
+            <a-entity class="mic-arm" position="0.3 -0.07 0.04" rotation="-100 0 0">
+              <a-cylinder radius="0.045" height="0.3" position="0.05 -0.15 0" rotation="0 0 -10" color="#1B2433"></a-cylinder>
+              <a-sphere radius="0.06" position="0.09 -0.3 0" color="#C89B47" metalness="0.5" roughness="0.4"></a-sphere>
+              <a-cylinder radius="0.02" height="0.16" position="0.09 -0.4 0" color="#1B2433"></a-cylinder>
+              <a-sphere radius="0.055" position="0.09 -0.5 0" color="#2A2F3A" roughness="0.9"></a-sphere>
+              <a-cylinder radius="0.058" height="0.025" position="0.09 -0.46 0" color="#DC2626"></a-cylinder>
+            </a-entity>
+          </a-entity>
+
+          <a-text value="LENTERAS" align="center" position="0 -0.74 0.08"
+                  color="#FFFFFF" scale="0.9 0.9 0.9"></a-text>
+          <a-text value="LENSA TERANG IAIN SAS BABEL" align="center"
+                  position="0 -0.9 0.08" color="#E5C37A" scale="0.45 0.45 0.45"></a-text>
+        </a-entity>
+      </a-entity>
+    </a-scene>
+    <div id="touch-hint" role="status"
+         style="position: absolute; left: 50%; top: calc(20px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 10px 16px; border-radius: 999px; background: rgba(0,0,0,0.65); color: #fff; font: 500 14px/1.4 system-ui, sans-serif; text-align: center; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.4s;">
+      Tap to spin, drag to rotate, pinch to zoom
+    </div>
+
+    <section id="assistant" aria-label="Voice assistant" hidden>
+      <p id="assistant-bubble" role="status" aria-live="polite"></p>
+      <div class="assistant-controls">
+        <button id="assistant-lang" type="button" aria-label="Change language">ID</button>
+        <button id="assistant-mic" type="button" aria-label="Talk to the assistant" data-state="idle">
+          <svg id="icon-mic" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v4"></path></svg>
+          <svg id="icon-stop" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true" hidden><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+        </button>
+        <span class="assistant-spacer" aria-hidden="true"></span>
+      </div>
+    </section>
+    </div>
+
+    <style>
+      #assistant { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 0 16px calc(20px + env(safe-area-inset-bottom)); pointer-events: none; font-family: system-ui, -apple-system, sans-serif; }
+      #assistant[hidden], #assistant svg[hidden] { display: none; }
+      #assistant-bubble { margin: 0; max-width: 480px; max-height: 32vh; overflow-y: auto; padding: 12px 16px; border-radius: 18px; background: rgba(20, 16, 10, 0.78); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; font-size: 15px; line-height: 1.5; text-align: center; pointer-events: auto; border: 1px solid rgba(229, 195, 122, 0.35); }
+      #assistant-bubble[data-role="user"] { color: #E5C37A; font-style: italic; }
+      .assistant-controls { display: flex; align-items: center; justify-content: center; gap: 28px; pointer-events: auto; }
+      .assistant-spacer { width: 44px; }
+      #assistant-lang { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(229, 195, 122, 0.5); background: rgba(20, 16, 10, 0.78); color: #E5C37A; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+      #assistant-mic { position: relative; width: 72px; height: 72px; border-radius: 50%; border: 0; background: #C89B47; color: #1a1208; display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); transition: background 0.2s, transform 0.15s; }
+      #assistant-mic:active { transform: scale(0.94); }
+      #assistant-mic[data-state="listening"] { background: #DC2626; color: #fff; animation: assistant-pulse 1.3s ease-out infinite; }
+      #assistant-mic[data-state="thinking"] { background: #6b5a3a; color: #fff; cursor: wait; }
+      #assistant-mic[data-state="speaking"] { background: #fff; color: #1a1208; }
+      #assistant button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+      @keyframes assistant-pulse { 0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.6); } 100% { box-shadow: 0 0 0 22px rgba(220, 38, 38, 0); } }
+      @media (prefers-reduced-motion: reduce) { #assistant-mic[data-state="listening"] { animation: none; } }
+    </style>
+
+    <script>
+      (function () {
+        var STRINGS = {
+          id: {
+            speechLang: "id-ID",
+            idle: "Ketuk mikrofon lalu tanyakan apa saja kepada saya.",
+            listening: "Mendengarkan...",
+            thinking: "Sedang berpikir...",
+            noSpeech: "Saya tidak mendengar apa pun. Coba lagi.",
+            micDenied: "Izin mikrofon ditolak. Aktifkan izin mikrofon di pengaturan browser.",
+            unsupported: "Input suara tidak didukung browser ini. Gunakan Chrome atau Safari.",
+            failed: "Maaf, saya tidak bisa menjawab sekarang. Coba lagi."
+          },
+          en: {
+            speechLang: "en-US",
+            idle: "Tap the microphone and ask me anything.",
+            listening: "Listening...",
+            thinking: "Thinking...",
+            noSpeech: "I didn't hear anything. Try again.",
+            micDenied: "Microphone permission was denied. Allow microphone access in your browser settings.",
+            unsupported: "Voice input is not supported in this browser. Use Chrome or Safari.",
+            failed: "Sorry, I can't answer right now. Please try again."
+          }
+        };
+
+        var panel = document.getElementById("assistant");
+        var bubble = document.getElementById("assistant-bubble");
+        var micButton = document.getElementById("assistant-mic");
+        var langButton = document.getElementById("assistant-lang");
+        var iconMic = document.getElementById("icon-mic");
+        var iconStop = document.getElementById("icon-stop");
+        var target = document.querySelector("[mindar-image-target]");
+
+        var SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
+        var synth = window.speechSynthesis;
+        var language = (navigator.language || "").toLowerCase().indexOf("en") === 0 ? "en" : "id";
+        var history = [];
+        var state = "idle";
+        var recognition = null;
+        var pendingController = null;
+        var runId = 0;
+
+        function t(key) { return STRINGS[language][key]; }
+
+        function setState(next) {
+          state = next;
+          window.dispatchEvent(new CustomEvent("assistant-state", { detail: next }));
+          micButton.dataset.state = next;
+          var active = next === "listening" || next === "speaking";
+          iconMic.hidden = active;
+          iconStop.hidden = !active;
+          var labels = { idle: "Talk to the assistant", listening: "Stop listening", thinking: "Thinking", speaking: "Stop speaking" };
+          micButton.setAttribute("aria-label", labels[next]);
+        }
+
+        function showBubble(text, role) {
+          bubble.textContent = text;
+          bubble.dataset.role = role || "assistant";
+        }
+
+        function renderLanguage() {
+          langButton.textContent = language.toUpperCase();
+          langButton.setAttribute("aria-label", "Language: " + (language === "id" ? "Indonesian" : "English") + ". Tap to change.");
+        }
+
+        function pickVoice() {
+          var voices = synth ? synth.getVoices() : [];
+          var prefix = language;
+          var matches = voices.filter(function (v) { return v.lang.toLowerCase().indexOf(prefix) === 0; });
+          return matches.filter(function (v) { return v.localService; })[0] || matches[0] || null;
+        }
+
+        function stopSpeaking() {
+          if (synth) synth.cancel();
+        }
+
+        function speak(text, id) {
+          if (!synth) { setState("idle"); return; }
+          var chunks = text.match(/[^.!?]+[.!?]*/g) || [text];
+          var voice = pickVoice();
+          var remaining = chunks.length;
+          setState("speaking");
+          chunks.forEach(function (chunk) {
+            var utterance = new SpeechSynthesisUtterance(chunk.trim());
+            utterance.lang = t("speechLang");
+            if (voice) utterance.voice = voice;
+            var finish = function () {
+              remaining -= 1;
+              if (remaining === 0 && id === runId && state === "speaking") setState("idle");
+            };
+            utterance.onend = finish;
+            utterance.onerror = finish;
+            synth.speak(utterance);
+          });
+        }
+
+        async function ask(question) {
+          var id = ++runId;
+          history.push({ role: "user", content: question });
+          history = history.slice(-12);
+          setState("thinking");
+          showBubble(t("thinking"), "assistant");
+          pendingController = new AbortController();
+          try {
+            var res = await fetch("/api/chat", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ messages: history, language: language }),
+              signal: pendingController.signal
+            });
+            if (!res.ok) throw new Error("status " + res.status);
+            var data = await res.json();
+            if (id !== runId) return;
+            history.push({ role: "assistant", content: data.reply });
+            showBubble(data.reply, "assistant");
+            speak(data.reply, id);
+          } catch (err) {
+            if (id !== runId) return;
+            history.pop();
+            showBubble(t("failed"), "assistant");
+            setState("idle");
+          }
+        }
+
+        function startListening() {
+          if (!SpeechRecognitionImpl) {
+            showBubble(t("unsupported"), "assistant");
+            return;
+          }
+          if (synth) {
+            // Unlock speech output inside the tap so later replies can play on iOS.
+            var unlock = new SpeechSynthesisUtterance("");
+            unlock.volume = 0;
+            synth.speak(unlock);
+          }
+          stopSpeaking();
+          recognition = new SpeechRecognitionImpl();
+          recognition.lang = t("speechLang");
+          recognition.interimResults = true;
+          recognition.maxAlternatives = 1;
+          var finalText = "";
+          var failedWith = null;
+
+          recognition.onresult = function (event) {
+            var interim = "";
+            for (var i = event.resultIndex; i < event.results.length; i++) {
+              var piece = event.results[i][0].transcript;
+              if (event.results[i].isFinal) finalText += piece; else interim += piece;
+            }
+            showBubble((finalText + interim).trim() || t("listening"), "user");
+          };
+          recognition.onerror = function (event) { failedWith = event.error; };
+          recognition.onend = function () {
+            recognition = null;
+            if (state !== "listening") return;
+            var question = finalText.trim();
+            if (question) {
+              ask(question);
+              return;
+            }
+            setState("idle");
+            if (failedWith === "not-allowed" || failedWith === "service-not-allowed") showBubble(t("micDenied"), "assistant");
+            else showBubble(t("noSpeech"), "assistant");
+          };
+
+          setState("listening");
+          showBubble(t("listening"), "user");
+          try { recognition.start(); } catch (err) { setState("idle"); }
+        }
+
+        function stopEverything() {
+          runId += 1;
+          if (pendingController) pendingController.abort();
+          if (recognition) { recognition.onend = null; recognition.abort(); recognition = null; }
+          stopSpeaking();
+          setState("idle");
+        }
+
+        micButton.addEventListener("click", function () {
+          if (state === "idle") startListening();
+          else if (state === "listening" && recognition) recognition.stop();
+          else if (state === "speaking") { stopEverything(); showBubble(t("idle"), "assistant"); }
+        });
+
+        langButton.addEventListener("click", function () {
+          stopEverything();
+          language = language === "id" ? "en" : "id";
+          renderLanguage();
+          showBubble(t("idle"), "assistant");
+        });
+
+        target.addEventListener("targetFound", function () {
+          if (panel.hidden) {
+            panel.hidden = false;
+            showBubble(t("idle"), "assistant");
+          }
+        });
+        target.addEventListener("targetLost", function () {
+          stopEverything();
+          panel.hidden = true;
+        });
+
+        if (synth && synth.addEventListener) synth.addEventListener("voiceschanged", function () {});
+        renderLanguage();
+        setState("idle");
+      })();
+    </script>
 </html>
