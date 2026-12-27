@@ -8,6 +8,7 @@
     <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
   </head>
   <body style="margin: 0; overflow: hidden;">
+    <div style="position: fixed; inset: 0; overflow: hidden;">
     <a-scene mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; filterMinCF: 0.0001; filterBeta: 0.001; warmupTolerance: 5; missTolerance: 10; uiLoading: yes; uiScanning: yes; uiError: yes;"
              color-space="sRGB"
              renderer="colorManagement: true; physicallyCorrectLights: true; alpha: true"
@@ -32,5 +33,6 @@
                 position="0 -0.84 0.08" color="#E5C37A" scale="0.45 0.45 0.45"></a-text>
       </a-entity>
     </a-scene>
+    </div>
   </body>
 </html>
