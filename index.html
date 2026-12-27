@@ -1,15 +1,18 @@
 <!DOCTYPE html>
 <html>
   <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>LENTERAS Image-Tracked WebAR</title>
     <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
   </head>
   <body style="margin: 0; overflow: hidden;">
-    <a-scene mindar-image="imageTargetSrc: ./targets.mind;"
+    <div style="position: fixed; inset: 0; overflow: hidden;">
+    <a-scene mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; filterMinCF: 0.0005; filterBeta: 20; warmupTolerance: 8; missTolerance: 20; uiLoading: yes; uiScanning: yes; uiError: yes;"
              color-space="sRGB"
-             renderer="colorManagement: true, physicallyCorrectLights"
+             renderer="colorManagement: true; physicallyCorrectLights: true; alpha: true"
+             embedded
              vr-mode-ui="enabled: false"
              device-orientation-permission-ui="enabled: false">
       <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
@@ -30,5 +33,6 @@
                 position="0 -0.84 0.08" color="#E5C37A" scale="0.45 0.45 0.45"></a-text>
       </a-entity>
     </a-scene>
+    </div>
   </body>
 </html>
