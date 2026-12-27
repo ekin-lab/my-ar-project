@@ -1,0 +1,16 @@
+{
+  "name": "my-ar-project",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env.development.local dev-server.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ekin-lab/my-ar-project.git"
+  },
+  "dependencies": {
+    "ai": "^7.1.21"
+  }
+}
