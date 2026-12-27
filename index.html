@@ -196,6 +196,84 @@
         }
       });
 
+      AFRAME.registerComponent("robot-life", {
+        init: function () {
+          var self = this;
+          this.mode = "idle";
+          this.baseY = null;
+          this.nextBlink = 2200;
+          this.blinkUntil = 0;
+          this.parts = null;
+          window.addEventListener("assistant-state", function (e) { self.mode = e.detail; });
+        },
+
+        findParts: function () {
+          var el = this.el;
+          var head = el.querySelector(".head");
+          var arm = el.querySelector(".mic-arm");
+          var mouth = el.querySelector(".mouth");
+          var eyes = el.querySelectorAll(".eye");
+          var beacon = el.querySelector(".beacon");
+          var thruster = el.querySelector(".thruster");
+          if (!head || !arm || !mouth || !beacon || !thruster || eyes.length < 2) return null;
+          if (!head.object3D || !arm.object3D || !mouth.object3D) return null;
+          return { head: head, arm: arm, mouth: mouth, eyes: eyes, beacon: beacon, thruster: thruster };
+        },
+
+        tick: function (time) {
+          if (!this.parts) {
+            this.parts = this.findParts();
+            if (!this.parts) return;
+          }
+          var p = this.parts;
+          var obj = this.el.object3D;
+          if (this.baseY === null) this.baseY = obj.position.y;
+          var s = time / 1000;
+          var mode = this.mode;
+
+          obj.position.y = this.baseY + Math.sin(s * 1.8) * 0.025;
+          p.thruster.object3D.scale.setScalar(1 + Math.sin(s * 6) * 0.12);
+
+          var headYaw = Math.sin(s * 0.9) * 0.18;
+          var headPitch = Math.sin(s * 1.3) * 0.03;
+          if (mode === "listening") { headYaw *= 0.25; headPitch = -0.12; }
+          if (mode === "thinking") { headYaw = Math.sin(s * 2.2) * 0.3; headPitch = 0.1; }
+          p.head.object3D.rotation.set(headPitch, headYaw, 0);
+
+          if (time > this.nextBlink) {
+            this.blinkUntil = time + 130;
+            this.nextBlink = time + 2200 + Math.random() * 2500;
+          }
+          var eyeY = time < this.blinkUntil ? 0.1 : 1;
+          var eyeScale = mode === "listening" ? 1.25 : 1;
+          var lookX = mode === "thinking" ? Math.sin(s * 3) * 0.03 : 0;
+          for (var i = 0; i < p.eyes.length; i++) {
+            var eye = p.eyes[i].object3D;
+            eye.scale.set(eyeScale, eyeY * eyeScale, 1);
+            eye.position.x = (i === 0 ? -0.09 : 0.09) + lookX;
+          }
+
+          var mouthH = 1;
+          var mouthW = 1;
+          if (mode === "speaking") {
+            mouthH = 1.5 + Math.abs(Math.sin(s * 13)) * 5 + Math.abs(Math.sin(s * 7.3)) * 2;
+            mouthW = 1.1;
+          } else if (mode === "listening") {
+            mouthH = 3;
+            mouthW = 0.45;
+          } else if (mode === "thinking") {
+            mouthW = 0.6;
+          }
+          p.mouth.object3D.scale.set(mouthW, mouthH, 1);
+
+          var micLift = mode === "listening" ? -112 : -100;
+          p.arm.object3D.rotation.x = (micLift + Math.sin(s * 1.6) * 3) * Math.PI / 180;
+
+          var beaconRate = mode === "idle" ? 3 : 9;
+          p.beacon.object3D.scale.setScalar(0.8 + (Math.sin(s * beaconRate) + 1) * 0.25);
+        }
+      });
+
       function THREE_clamp(v, min, max) {
         return Math.min(max, Math.max(min, v));
       }
@@ -213,23 +291,76 @@
 
       <a-entity mindar-image-target="targetIndex: 0">
         <a-entity touch-3d>
-          <!-- Invisible, generous touch area around the medallion and text -->
-          <a-circle radius="0.8" position="0 -0.3 0.02"
+          <!-- Invisible, generous touch area around the robot -->
+          <a-circle radius="0.8" position="0 -0.05 -0.1"
                     material="transparent: true; opacity: 0; side: double"></a-circle>
 
-          <!-- Golden LENTERAS Medallion -->
-          <a-cylinder radius="0.52" height="0.06" rotation="90 0 0"
-                      color="#C89B47" metalness="0.7" roughness="0.25"></a-cylinder>
+          <!-- Robot journalist -->
+          <a-entity robot-life position="0 0.22 0" scale="0.85 0.85 0.85">
+            <!-- Hover base -->
+            <a-cone radius-bottom="0.05" radius-top="0.15" height="0.2" position="0 -0.5 0"
+                    color="#1B2433" metalness="0.3" roughness="0.5"></a-cone>
+            <a-ring class="thruster" radius-inner="0.09" radius-outer="0.15" rotation="-90 0 0"
+                    position="0 -0.62 0" material="shader: flat; color: #5EEAD4; opacity: 0.75; transparent: true; side: double"></a-ring>
 
-          <!-- Signature Red Shutter Accent Ring -->
-          <a-ring radius-inner="0.22" radius-outer="0.34" position="0 0 0.05"
-                  color="#DC2626" theta-length="60" theta-start="20"></a-ring>
+            <!-- Torso -->
+            <a-box width="0.5" height="0.46" depth="0.3" position="0 -0.2 0"
+                   color="#EEF1F5" metalness="0.05" roughness="0.55"></a-box>
+            <a-box width="0.3" height="0.14" depth="0.02" position="0 -0.1 0.16" color="#0B1220"></a-box>
+            <a-text value="LENTERAS" align="center" width="0.42" position="0 -0.1 0.175" color="#E5C37A"></a-text>
+            <a-box width="0.15" height="0.1" depth="0.015" position="-0.13 -0.3 0.158" color="#C89B47"></a-box>
+            <a-text value="PRESS" align="center" width="0.2" position="-0.13 -0.3 0.168" color="#0B1220"></a-text>
+            <a-box width="0.04" height="0.14" depth="0.02" position="0.12 -0.28 0.158" color="#DC2626"></a-box>
 
-          <!-- Floating 3D Text -->
-          <a-text value="LENTERAS" align="center" position="0 -0.68 0.08"
+            <!-- Neck -->
+            <a-cylinder radius="0.06" height="0.08" position="0 0.07 0" color="#1B2433"></a-cylinder>
+
+            <!-- Head with fedora -->
+            <a-entity class="head" position="0 0.3 0">
+              <a-box width="0.46" height="0.34" depth="0.34" color="#EEF1F5" metalness="0.05" roughness="0.55"></a-box>
+              <a-box width="0.38" height="0.22" depth="0.02" position="0 -0.01 0.175" color="#0B1220"></a-box>
+              <a-box class="eye" width="0.07" height="0.07" depth="0.02" position="-0.09 0.03 0.19"
+                     material="shader: flat; color: #5EEAD4"></a-box>
+              <a-box class="eye" width="0.07" height="0.07" depth="0.02" position="0.09 0.03 0.19"
+                     material="shader: flat; color: #5EEAD4"></a-box>
+              <a-box class="mouth" width="0.1" height="0.012" depth="0.02" position="0 -0.065 0.19"
+                     material="shader: flat; color: #5EEAD4"></a-box>
+              <a-cylinder radius="0.06" height="0.06" rotation="0 0 90" position="-0.26 0 0" color="#C89B47" metalness="0.5" roughness="0.4"></a-cylinder>
+              <a-cylinder radius="0.06" height="0.06" rotation="0 0 90" position="0.26 0 0" color="#C89B47" metalness="0.5" roughness="0.4"></a-cylinder>
+              <a-cylinder radius="0.01" height="0.14" position="0.26 0.1 0" color="#1B2433"></a-cylinder>
+              <a-sphere class="beacon" radius="0.03" position="0.26 0.19 0"
+                        material="shader: flat; color: #DC2626"></a-sphere>
+
+              <a-cylinder radius="0.32" height="0.02" position="0 0.2 0" rotation="-6 0 0" color="#2A2F3A" roughness="0.8"></a-cylinder>
+              <a-cylinder radius="0.18" height="0.1" position="0 0.26 0" color="#2A2F3A" roughness="0.8"></a-cylinder>
+              <a-cylinder radius="0.185" height="0.035" position="0 0.235 0" color="#DC2626"></a-cylinder>
+              <a-box width="0.13" height="0.07" depth="0.01" position="0.06 0.235 0.19" color="#F8FAFC"></a-box>
+              <a-text value="PRESS" align="center" width="0.2" position="0.06 0.235 0.197" color="#DC2626"></a-text>
+            </a-entity>
+
+            <!-- Left arm holding a notepad -->
+            <a-cylinder radius="0.045" height="0.3" position="-0.33 -0.2 0.02" rotation="0 0 12" color="#1B2433"></a-cylinder>
+            <a-sphere radius="0.06" position="-0.29 -0.36 0.06" color="#C89B47" metalness="0.5" roughness="0.4"></a-sphere>
+            <a-entity position="-0.2 -0.34 0.14" rotation="-15 15 6">
+              <a-box width="0.18" height="0.23" depth="0.02" color="#F8FAFC"></a-box>
+              <a-box width="0.18" height="0.04" depth="0.025" position="0 0.095 0" color="#DC2626"></a-box>
+              <a-text value="NEWS" align="center" width="0.16" position="0 0.01 0.014" color="#0B1220"></a-text>
+            </a-entity>
+
+            <!-- Right arm holding a microphone toward the viewer -->
+            <a-entity class="mic-arm" position="0.3 -0.07 0.04" rotation="-100 0 0">
+              <a-cylinder radius="0.045" height="0.3" position="0.05 -0.15 0" rotation="0 0 -10" color="#1B2433"></a-cylinder>
+              <a-sphere radius="0.06" position="0.09 -0.3 0" color="#C89B47" metalness="0.5" roughness="0.4"></a-sphere>
+              <a-cylinder radius="0.02" height="0.16" position="0.09 -0.4 0" color="#1B2433"></a-cylinder>
+              <a-sphere radius="0.055" position="0.09 -0.5 0" color="#2A2F3A" roughness="0.9"></a-sphere>
+              <a-cylinder radius="0.058" height="0.025" position="0.09 -0.46 0" color="#DC2626"></a-cylinder>
+            </a-entity>
+          </a-entity>
+
+          <a-text value="LENTERAS" align="center" position="0 -0.74 0.08"
                   color="#FFFFFF" scale="0.9 0.9 0.9"></a-text>
           <a-text value="LENSA TERANG IAIN SAS BABEL" align="center"
-                  position="0 -0.84 0.08" color="#E5C37A" scale="0.45 0.45 0.45"></a-text>
+                  position="0 -0.9 0.08" color="#E5C37A" scale="0.45 0.45 0.45"></a-text>
         </a-entity>
       </a-entity>
     </a-scene>
@@ -315,6 +446,7 @@
 
         function setState(next) {
           state = next;
+          window.dispatchEvent(new CustomEvent("assistant-state", { detail: next }));
           micButton.dataset.state = next;
           var active = next === "listening" || next === "speaking";
           iconMic.hidden = active;
